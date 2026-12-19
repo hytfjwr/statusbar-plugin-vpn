@@ -15,7 +15,8 @@ public final class VPNWidget: StatusBarWidget {
 
     private var timer: AnyCancellable?
     private let service = VPNService()
-    private var vpnConnections: [VPNService.VPNConnection] = []
+    /// `nil` while the configuration store cannot be read: the state is unknown.
+    private var vpnConnections: [VPNService.VPNConnection]? = []
     private var popupPanel: PopupPanel?
 
     // System Settings is the only way to connect/disconnect on macOS 26:
@@ -24,7 +25,7 @@ public final class VPNWidget: StatusBarWidget {
         URL(string: "x-apple.systempreferences:com.apple.NetworkExtensionSettingsUI.NESettingsUIExtension")!
 
     private var anyConnected: Bool {
-        vpnConnections.contains { $0.isConnected }
+        vpnConnections?.contains { $0.isConnected } ?? false
     }
 
     public init() {}
@@ -53,7 +54,7 @@ public final class VPNWidget: StatusBarWidget {
 
     public func body() -> some View {
         HStack(spacing: 4) {
-            Image(systemName: anyConnected ? "lock.shield.fill" : "lock.shield")
+            Image(systemName: vpnConnections == nil ? "exclamationmark.shield" : anyConnected ? "lock.shield.fill" : "lock.shield")
                 .font(Theme.sfIconFont)
                 .foregroundStyle(anyConnected ? AnyShapeStyle(Theme.accentBlue) : AnyShapeStyle(.primary))
         }
@@ -73,7 +74,7 @@ public final class VPNWidget: StatusBarWidget {
     }
 
     private func makePopupContent() -> VPNPopupContent {
-        VPNPopupContent(connections: vpnConnections) {
+        VPNPopupContent(connections: vpnConnections ?? [], isUnknown: vpnConnections == nil) {
             NSWorkspace.shared.open(Self.vpnSettingsURL)
         }
     }
@@ -95,13 +96,16 @@ public final class VPNWidget: StatusBarWidget {
 
 struct VPNPopupContent: View {
     let connections: [VPNService.VPNConnection]
+    let isUnknown: Bool
     let onOpenSettings: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             PopupSectionHeader("VPN")
 
-            if connections.isEmpty {
+            if isUnknown {
+                PopupEmptyState(icon: "exclamationmark.shield", message: "VPN status unknown\nThe VPN configuration could not be read.")
+            } else if connections.isEmpty {
                 PopupEmptyState(icon: "lock.shield", message: "No VPN configured")
             } else {
                 VStack(spacing: 2) {

@@ -12,10 +12,16 @@ final class VPNService: @unchecked Sendable {
     }
 
     private static let configurationStorePath = "/Library/Preferences/com.apple.networkextension.plist"
+    /// The store holds every NetworkExtension configuration (about 115 KB with nine of them). A file
+    /// far past that is not what this parser expects, so it is not read into memory.
+    private static let maxConfigurationStoreSize = 16 * 1024 * 1024
 
-    func fetchVPNs() async -> [VPNConnection] {
+    /// `nil` when the configuration store cannot be read or parsed. The VPNs are then unknown,
+    /// which is not the same as having none.
+    func fetchVPNs() async -> [VPNConnection]? {
+        guard let configurations = loadVPNConfigurations() else { return nil }
         let connectedIDs = connectedServiceIDs()
-        return loadVPNConfigurations()
+        return configurations
             .map { VPNConnection(id: $0.id, name: $0.name, isConnected: connectedIDs.contains($0.id)) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
@@ -25,34 +31,60 @@ final class VPNService: @unchecked Sendable {
     /// Since macOS 26, VPN configurations created in System Settings exist only in the
     /// NetworkExtension store — they are no longer bridged into the legacy
     /// SCNetworkConnection service set, so `scutil --nc list` returns nothing for them.
-    private func loadVPNConfigurations() -> [(id: String, name: String)] {
-        guard let data = FileManager.default.contents(atPath: Self.configurationStorePath) else {
-            logger.debug("cannot read \(Self.configurationStorePath)")
-            return []
-        }
+    /// The NetworkExtension API only lists the calling app's own configurations, so the store
+    /// file is the only source. Its format is private: anything unexpected yields `nil`, and only
+    /// a store that parses and holds no VPN yields an empty list.
+    private func loadVPNConfigurations() -> [(id: String, name: String)]? {
+        // No store yet: nothing has ever been configured.
+        guard FileManager.default.fileExists(atPath: Self.configurationStorePath) else { return [] }
+        guard let data = readConfigurationStore() else { return nil }
         var format = PropertyListSerialization.PropertyListFormat.binary
         guard let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: &format),
               let root = plist as? [String: Any],
+              root["$archiver"] as? String == "NSKeyedArchiver",
               let objects = root["$objects"] as? [Any],
               let top = root["$top"] as? [String: Any]
         else {
             logger.debug("unexpected NSKeyedArchiver shape in configuration store")
-            return []
+            return nil
         }
 
         // Bookkeeping keys in $top that are not per-configuration UUIDs.
         let metadataKeys: Set<String> = ["Generation", "Index", "SCPreferencesSignature2", "Version"]
 
         var configurations: [(id: String, name: String)] = []
+        var unresolved = 0
         for (uuid, ref) in top where !metadataKeys.contains(uuid) {
-            guard let config = resolve(ref, in: objects) as? [String: Any],
-                  // Non-VPN NEConfigurations (content filters etc.) carry $null here.
-                  resolve(config["VPN"], in: objects) != nil,
+            guard let config = resolve(ref, in: objects) as? [String: Any] else {
+                unresolved += 1
+                continue
+            }
+            // Non-VPN NEConfigurations (content filters etc.) carry $null here.
+            guard resolve(config["VPN"], in: objects) != nil,
                   let name = resolve(config["Name"], in: objects) as? String
             else { continue }
             configurations.append((id: uuid, name: name))
         }
+        if unresolved > 0, configurations.isEmpty {
+            logger.debug("no configuration in the store could be resolved; its format may have changed")
+            return nil
+        }
         return configurations
+    }
+
+    private func readConfigurationStore() -> Data? {
+        guard let handle = FileHandle(forReadingAtPath: Self.configurationStorePath) else {
+            logger.debug("cannot read \(Self.configurationStorePath)")
+            return nil
+        }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: Self.maxConfigurationStoreSize + 1),
+              data.count <= Self.maxConfigurationStoreSize
+        else {
+            logger.debug("configuration store unreadable or larger than \(Self.maxConfigurationStoreSize) bytes")
+            return nil
+        }
+        return data
     }
 
     /// Resolves an NSKeyedArchiver reference into the `$objects` table.

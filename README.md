@@ -7,6 +7,25 @@ VPN connection status widget for [StatusBar](https://github.com/hytfjwr/StatusBa
 - VPN connection status indicator
 - Periodic status polling (5s interval)
 
+## How VPNs are detected
+
+macOS has no public API that lists the VPNs configured in System Settings: the
+NetworkExtension managers only return the calling app's own configurations, and since
+macOS 26 these VPNs no longer appear in `scutil --nc list` or the SystemConfiguration
+service list. The plugin therefore reads private system data:
+
+- names from `/Library/Preferences/com.apple.networkextension.plist` (readable by every user);
+- connection state from the dynamic store key `State:/Network/Service/<id>/IPSec`.
+
+Limits:
+
+- Connection state is detected for IPSec-based VPNs set up in System Settings. VPN apps that
+  bring their own NetworkExtension provider are listed but always shown as disconnected.
+- Both formats are undocumented and can change in any macOS update. If the store can no
+  longer be read, the widget shows the VPN status as unknown; if the state key changes, VPNs
+  are shown as disconnected. The widget does not crash.
+- Clicking a VPN opens the VPN pane of System Settings; the plugin cannot connect or disconnect.
+
 ## Install
 
 In StatusBar preferences → Plugins → Add Plugin:
