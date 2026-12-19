@@ -14,11 +14,14 @@ final class VPNService: @unchecked Sendable {
     private static let configurationStorePath = "/Library/Preferences/com.apple.networkextension.plist"
     /// The store holds every NetworkExtension configuration (about 115 KB with nine of them). A file
     /// far past that is not what this parser expects, so it is not read into memory.
-    private static let maxConfigurationStoreSize = 4 * 1024 * 1024
+    private static let maxConfigurationStoreSize = 16 * 1024 * 1024
 
-    func fetchVPNs() async -> [VPNConnection] {
+    /// `nil` when the configuration store cannot be read or parsed. The VPNs are then unknown,
+    /// which is not the same as having none.
+    func fetchVPNs() async -> [VPNConnection]? {
+        guard let configurations = loadVPNConfigurations() else { return nil }
         let connectedIDs = connectedServiceIDs()
-        return loadVPNConfigurations()
+        return configurations
             .map { VPNConnection(id: $0.id, name: $0.name, isConnected: connectedIDs.contains($0.id)) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
@@ -29,9 +32,12 @@ final class VPNService: @unchecked Sendable {
     /// NetworkExtension store — they are no longer bridged into the legacy
     /// SCNetworkConnection service set, so `scutil --nc list` returns nothing for them.
     /// The NetworkExtension API only lists the calling app's own configurations, so the store
-    /// file is the only source. Its format is private: anything unexpected yields an empty list.
-    private func loadVPNConfigurations() -> [(id: String, name: String)] {
-        guard let data = readConfigurationStore() else { return [] }
+    /// file is the only source. Its format is private: anything unexpected yields `nil`, and only
+    /// a store that parses and holds no VPN yields an empty list.
+    private func loadVPNConfigurations() -> [(id: String, name: String)]? {
+        // No store yet: nothing has ever been configured.
+        guard FileManager.default.fileExists(atPath: Self.configurationStorePath) else { return [] }
+        guard let data = readConfigurationStore() else { return nil }
         var format = PropertyListSerialization.PropertyListFormat.binary
         guard let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: &format),
               let root = plist as? [String: Any],
@@ -40,7 +46,7 @@ final class VPNService: @unchecked Sendable {
               let top = root["$top"] as? [String: Any]
         else {
             logger.debug("unexpected NSKeyedArchiver shape in configuration store")
-            return []
+            return nil
         }
 
         // Bookkeeping keys in $top that are not per-configuration UUIDs.
@@ -61,6 +67,7 @@ final class VPNService: @unchecked Sendable {
         }
         if unresolved > 0, configurations.isEmpty {
             logger.debug("no configuration in the store could be resolved; its format may have changed")
+            return nil
         }
         return configurations
     }

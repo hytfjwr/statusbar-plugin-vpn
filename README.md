@@ -21,8 +21,9 @@ Limits:
 
 - Connection state is detected for IPSec-based VPNs set up in System Settings. VPN apps that
   bring their own NetworkExtension provider are listed but always shown as disconnected.
-- Both formats are undocumented and can change in any macOS update. If they do, VPNs go
-  missing from the widget (it does not crash).
+- Both formats are undocumented and can change in any macOS update. If the store can no
+  longer be read, the widget shows the VPN status as unknown; if the state key changes, VPNs
+  are shown as disconnected. The widget does not crash.
 - Clicking a VPN opens the VPN pane of System Settings; the plugin cannot connect or disconnect.
 
 ## Install
