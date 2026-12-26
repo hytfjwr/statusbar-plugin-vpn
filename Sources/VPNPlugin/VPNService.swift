@@ -17,8 +17,13 @@ actor VPNService {
         let isComplete: Bool
     }
 
-    /// Dynamic store keys that exist only while a VPN session is active.
-    static let sessionKeyPattern = "State:/Network/Service/[^/]+/IPSec"
+    /// Dynamic store keys that describe a VPN session: `IPSec` for the VPNs built into
+    /// macOS, `VPN` for apps that bring their own NetworkExtension provider.
+    static let sessionKeyPattern = "State:/Network/Service/[^/]+/(IPSec|VPN)"
+
+    /// `Status` of a `VPN` key while the tunnel is up, observed on macOS 27.3. Each kind of
+    /// key numbers its states differently: in an `IPSec` key, 7 means disconnecting.
+    private static let runningVPNStatus = 7
 
     private let configurationStore: VPNConfigurationStore
 
@@ -39,20 +44,37 @@ actor VPNService {
 
     // MARK: - Connection state
 
-    /// A VPN session is active iff `State:/Network/Service/<UUID>/IPSec` exists in the
-    /// dynamic store, where `<UUID>` equals the configuration's identifier in the
-    /// NetworkExtension store. Disconnected configurations leave no State: keys at all.
     /// Returns `nil` when the dynamic store cannot be read.
     private func connectedServiceIDs() -> Set<String>? {
         guard let store = SCDynamicStoreCreate(nil, "VPNPlugin" as CFString, nil, nil),
-              let keys = SCDynamicStoreCopyKeyList(store, Self.sessionKeyPattern as CFString) as? [String]
+              let sessions = SCDynamicStoreCopyMultiple(
+                  store, nil, [Self.sessionKeyPattern] as CFArray
+              ) as? [String: Any]
         else {
             return nil
         }
-        return Set(keys.compactMap { key in
+        return Self.connectedServiceIDs(in: sessions)
+    }
+
+    /// Picks the active sessions from dynamic store entries keyed
+    /// `State:/Network/Service/<UUID>/<IPSec or VPN>`, where `<UUID>` equals the
+    /// configuration's identifier in the NetworkExtension store. Both keys are gone once
+    /// disconnected. An `IPSec` key counts whatever its status; a `VPN` key counts only
+    /// while running, which is also how macOS itself reads it.
+    static func connectedServiceIDs(in sessions: [String: Any]) -> Set<String> {
+        Set(sessions.compactMap { key, value in
             let components = key.split(separator: "/")
             guard components.count >= 2 else { return nil }
-            return String(components[components.count - 2])
+            let id = String(components[components.count - 2])
+            switch components.last {
+            case "IPSec":
+                return id
+            case "VPN":
+                let status = (value as? [String: Any])?["Status"] as? Int
+                return status == runningVPNStatus ? id : nil
+            default:
+                return nil
+            }
         })
     }
 }
