@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import StatusBarKit
 import SwiftUI
 
@@ -10,10 +9,15 @@ import SwiftUI
 public final class VPNWidget: StatusBarWidget {
     public let id = "vpn"
     public let position: WidgetPosition = .right
-    public let updateInterval: TimeInterval? = 5
+    public let updateInterval: TimeInterval? = nil
     public var sfSymbolName: String { "lock.shield" }
 
-    private var timer: AnyCancellable?
+    /// How long to wait before fetching again when a source could not be read.
+    private static let retryDelay: Duration = .seconds(5)
+
+    private var monitor: VPNChangeMonitor?
+    private var updateTask: Task<Void, Never>?
+    private var needsUpdate = false
     private let service = VPNService()
     /// `nil` while the configuration store cannot be read: the state is unknown.
     private(set) var vpnConnections: [VPNService.VPNConnection]? = []
@@ -31,21 +35,40 @@ public final class VPNWidget: StatusBarWidget {
     public init() {}
 
     public func start() {
+        monitor?.stop()
+        monitor = VPNChangeMonitor { [weak self] in
+            Task { @MainActor in self?.update() }
+        }
+        monitor?.start()
         update()
-        timer = Timer.publish(every: 5, on: .main, in: .common)
-            .autoconnect()
-            .sink { [weak self] _ in self?.update() }
     }
 
     public func stop() {
-        timer?.cancel()
+        monitor?.stop()
+        monitor = nil
+        updateTask?.cancel()
+        updateTask = nil
         popupPanel?.hidePopup()
     }
 
+    /// Runs one fetch at a time: with no polling to correct it, an older result
+    /// applied after a newer one would stay on screen.
     private func update() {
-        Task { @MainActor in
-            let connections = await service.fetchVPNs()
-            self.apply(connections)
+        needsUpdate = true
+        guard updateTask == nil else { return }
+        updateTask = Task { [weak self, service] in
+            while self?.needsUpdate == true {
+                self?.needsUpdate = false
+                let snapshot = await service.fetchVPNs()
+                guard !Task.isCancelled else { return }
+                self?.apply(snapshot.connections)
+                if !snapshot.isComplete {
+                    try? await Task.sleep(for: Self.retryDelay)
+                    guard !Task.isCancelled else { return }
+                    self?.needsUpdate = true
+                }
+            }
+            self?.updateTask = nil
         }
     }
 

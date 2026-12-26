@@ -43,6 +43,9 @@ final class VPNConfigurationStore {
     private var loadedStamp: FileStamp?
     private var loadedConfigurations: [VPNConfiguration]?
     private(set) var parseCount = 0
+    /// Whether the last `load()` could not read an existing file, which may be temporary.
+    /// A file that was read but not recognized does not count: it stays so until it changes.
+    private(set) var lastReadFailed = false
 
     init(path: String = VPNConfigurationStore.defaultPath) {
         self.path = path
@@ -50,6 +53,7 @@ final class VPNConfigurationStore {
 
     /// `nil` when the store cannot be read or parsed.
     func load() -> [VPNConfiguration]? {
+        lastReadFailed = false
         // Taken before reading: if the file is replaced in between, the next load
         // sees a different stamp and parses again.
         var info = stat()
@@ -58,6 +62,7 @@ final class VPNConfigurationStore {
             // No store yet: nothing has ever been configured.
             if errno == ENOENT { return [] }
             logger.debug("cannot read \(self.path)")
+            lastReadFailed = true
             return nil
         }
         let stamp = FileStamp(info)
@@ -65,6 +70,7 @@ final class VPNConfigurationStore {
 
         guard let data = read() else {
             loadedStamp = nil
+            lastReadFailed = true
             return nil
         }
         parseCount += 1

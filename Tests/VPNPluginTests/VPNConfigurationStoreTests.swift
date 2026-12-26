@@ -51,6 +51,7 @@ struct VPNConfigurationStoreTests {
         #expect(store.load() == nil)
         #expect(store.load() == nil)
         #expect(store.parseCount == 1)
+        #expect(!store.lastReadFailed)
         try ConfigurationFixture.write([office], to: path)
         #expect(store.load()?.count == 1)
     }
@@ -74,7 +75,9 @@ struct VPNConfigurationStoreTests {
         let store = VPNConfigurationStore(path: path)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: path)
         #expect(store.load() == nil)
+        #expect(store.lastReadFailed)
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
         #expect(store.load()?.count == 1)
+        #expect(!store.lastReadFailed)
     }
 }
