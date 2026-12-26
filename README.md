@@ -15,17 +15,19 @@ macOS 26 these VPNs no longer appear in `scutil --nc list` or the SystemConfigur
 service list. The plugin therefore reads private system data:
 
 - names from `/Library/Preferences/com.apple.networkextension.plist` (readable by every user);
-- connection state from the dynamic store key `State:/Network/Service/<id>/IPSec`.
+- connection state from the dynamic store keys `State:/Network/Service/<id>/IPSec` (VPNs
+  built into macOS) and `State:/Network/Service/<id>/VPN` (apps that bring their own
+  NetworkExtension provider, such as Tailscale).
 
 The plugin watches both for changes instead of polling. Only if one of them cannot be read
 or watched does it try again every 5 seconds.
 
 Limits:
 
-- Connection state is detected for IPSec-based VPNs set up in System Settings. VPN apps that
-  bring their own NetworkExtension provider are listed but always shown as disconnected.
+- A VPN can be shown as connected for a few seconds while it is still connecting or
+  disconnecting.
 - Both formats are undocumented and can change in any macOS update. If the store can no
-  longer be read, the widget shows the VPN status as unknown; if the state key changes, VPNs
+  longer be read, the widget shows the VPN status as unknown; if the state keys change, VPNs
   are shown as disconnected. The widget does not crash.
 - Clicking a VPN opens the VPN pane of System Settings; the plugin cannot connect or disconnect.
 
