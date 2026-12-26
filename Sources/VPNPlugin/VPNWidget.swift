@@ -16,7 +16,7 @@ public final class VPNWidget: StatusBarWidget {
     private var timer: AnyCancellable?
     private let service = VPNService()
     /// `nil` while the configuration store cannot be read: the state is unknown.
-    private var vpnConnections: [VPNService.VPNConnection]? = []
+    private(set) var vpnConnections: [VPNService.VPNConnection]? = []
     private var popupPanel: PopupPanel?
 
     // System Settings is the only way to connect/disconnect on macOS 26:
@@ -45,10 +45,17 @@ public final class VPNWidget: StatusBarWidget {
     private func update() {
         Task { @MainActor in
             let connections = await service.fetchVPNs()
-            self.vpnConnections = connections
-            if self.popupPanel?.isVisible == true {
-                popupPanel?.updateContent(makePopupContent())
-            }
+            self.apply(connections)
+        }
+    }
+
+    /// Every assignment to `vpnConnections` redraws the whole bar on each screen,
+    /// so an unchanged list must not be assigned.
+    func apply(_ connections: [VPNService.VPNConnection]?) {
+        guard connections != vpnConnections else { return }
+        vpnConnections = connections
+        if popupPanel?.isVisible == true {
+            popupPanel?.updateContent(makePopupContent())
         }
     }
 
