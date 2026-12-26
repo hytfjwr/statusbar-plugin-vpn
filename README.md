@@ -5,7 +5,7 @@ VPN connection status widget for [StatusBar](https://github.com/hytfjwr/StatusBa
 ## Features
 
 - VPN connection status indicator
-- Periodic status polling (5s interval)
+- Updates on system change notifications, without polling
 
 ## How VPNs are detected
 
@@ -16,6 +16,9 @@ service list. The plugin therefore reads private system data:
 
 - names from `/Library/Preferences/com.apple.networkextension.plist` (readable by every user);
 - connection state from the dynamic store key `State:/Network/Service/<id>/IPSec`.
+
+The plugin watches both for changes instead of polling. Only if one of them cannot be read
+or watched does it try again every 5 seconds.
 
 Limits:
 
