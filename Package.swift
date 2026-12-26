@@ -18,5 +18,9 @@ let package = Package(
                 .product(name: "StatusBarKit", package: "StatusBarKit"),
             ]
         ),
+        .testTarget(
+            name: "VPNPluginTests",
+            dependencies: ["VPNPlugin"]
+        ),
     ]
 )
